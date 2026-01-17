@@ -1,0 +1,76 @@
+version: '3.8'
+
+services:
+# 1. 챗봇 API 서버 (기존 api_server.py 기반)
+  chatbot-app:
+    build:
+      context: . # 현재 폴더의 api_server.py와 Dockerfile 사용
+    container_name: chatbot-app
+    ports:
+      - "8000:8000"
+    environment:
+      - ES_URL=http://elasticsearch:9200
+      - MODEL_SERVER_URL=http://model-api:8001
+      - OLLAMA_API_URL=http://ollama:11434/api/generate
+    depends_on:
+      - elasticsearch
+      - model-api
+      - ollama
+    networks:
+      - rag-network
+  # 2. Elasticsearch: 검색 및 벡터 저장소
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:8.11.1
+    container_name: elasticsearch
+    environment:
+      - node.name=es01
+      - cluster.name=lms-cluster
+      - discovery.type=single-node
+      - xpack.security.enabled=false
+      - "ES_JAVA_OPTS=-Xms2g -Xmx2g"
+    ports:
+      - "9200:9200"
+    volumes:
+      - ./elasticsearch_data:/usr/share/elasticsearch/data
+    networks:
+      - rag-network
+
+  # 3. Ollama: 생성 모델 (EEVE) 추론 엔진
+  ollama:
+    image: ollama/ollama:latest
+    container_name: ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ./ollama_data:/root/.ollama
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - rag-network
+
+  # 4. Model-API: 임베딩 및 리랭커 전용 서버 (FastAPI 기반)
+  model-api:
+    build:
+      context: /model_api_src # FastAPI 소스 코드가 있는 경로
+      dockerfile: Dockerfile
+    container_name: model-api
+    ports:
+      - "8001:8001"
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+    networks:
+      - rag-network
+
+networks:
+  rag-network:
+    driver: bridge
